@@ -1,0 +1,50 @@
+name: KHANJAN DuckDNS Auto Update
+
+on:
+  workflow_dispatch:
+    inputs:
+      home_ip:
+        description: "Current public IPv4 reported by the home PC"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  update-duckdns:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate reported IPv4
+        id: validate
+        env:
+          HOME_IP: ${{ inputs.home_ip }}
+        run: |
+          python3 - <<'PY'
+          import ipaddress, os
+          ip = ipaddress.ip_address(os.environ["HOME_IP"].strip())
+          if ip.version != 4 or ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
+              raise SystemExit("Invalid public IPv4 address")
+          print(f"Validated public IPv4: {ip}")
+          PY
+
+      - name: Update DuckDNS from GitHub runner
+        env:
+          DUCKDNS_TOKEN: ${{ secrets.DUCKDNS_TOKEN }}
+          HOME_IP: ${{ inputs.home_ip }}
+        run: |
+          if [ -z "$DUCKDNS_TOKEN" ]; then
+            echo "::error::Repository secret DUCKDNS_TOKEN is not configured"
+            exit 1
+          fi
+          response="$(curl --silent --show-error --fail --connect-timeout 15 --max-time 30 --get \
+            --data-urlencode "domains=khanjanhome" \
+            --data-urlencode "token=$DUCKDNS_TOKEN" \
+            --data-urlencode "ip=$HOME_IP" \
+            --data-urlencode "verbose=true" \
+            "https://www.duckdns.org/update")"
+          echo "DuckDNS response: $response"
+          case "$response" in
+            OK*) echo "DuckDNS updated successfully." ;;
+            *) echo "::error::DuckDNS did not confirm the update"; exit 1 ;;
+          esac
